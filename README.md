@@ -1,0 +1,74 @@
+# Triggerdiff
+
+**Will editing your GitHub Actions triggers make a required check stop running?**
+
+Replay the same push and pull request scenarios against two versions of `.github/workflows`. Triggerdiff shows which workflows changed their run/skip decision, with the branch or path rule that decided it. It reads local files and Git objects. It needs no GitHub login or runner.
+
+```text
+'Docs-only PR' / 'ci.yml': runs -> skipped
+  before  activity 'opened' allowed; branch 'main': branches[1] 'main'
+  after   all 1 path(s) excluded; 'docs/getting-started.md': paths[2] '!docs/**'
+'Nested release branch' / 'ci.yml': runs -> skipped
+  before  activity 'synchronize' allowed; branch 'releases/2026/december': branches[2] 'releases/**'
+  after   branch 'releases/2026/december': no branches pattern matched
+2 changed / 5 decisions
+```
+
+## Try it
+
+With Python 3.11 or later, clone the repository and install the package in your usual Python environment. Git is needed only for revision-based snapshots and scenarios.
+
+```sh
+git clone https://github.com/yingluobailu/triggerdiff.git
+cd triggerdiff
+python -m pip install .
+triggerdiff --before dir:examples/before --after dir:examples/after --cases examples/cases.toml
+```
+
+The example change excludes documentation but re-includes the API contract. It also narrows `releases/**` to `releases/*`. Add `--all` to see why an API contract edit and a version tag retain their previous decisions.
+
+## Use it in a repository
+
+Create `.triggerdiff.toml` at your repository root with the changes your team cares about.
+
+```toml
+[[case]]
+name = "Docs only"
+event = "pull_request"
+branch = "main"                    # PR target branch
+activity = "synchronize"           # defaults to opened
+paths = ["docs/install.md"]        # relative to the root, using forward slashes
+
+[[case]]
+name = "Everything in this PR"
+event = "pull_request"
+branch = "main"
+base = "origin/main"
+head = "HEAD"
+
+[[case]]
+name = "Release"
+event = "push"
+tag = "v1.2.0"
+```
+
+Run `triggerdiff` from the root to compare committed workflows at `HEAD` with local edits, including new and deleted files. Compare two commits with `triggerdiff --before origin/main --after HEAD`. If you keep your scenarios on the receiving branch, use `--cases PATH` to select that local file. Sources can also be directories of workflow files using `dir:PATH`.
+
+A scenario uses either explicit `paths` or a `base`/`head` pair. For a pull request the pair is compared from the merge base to the head. For a push to an existing branch it is compared directly. A local rename is represented by its old and new names. Use an explicit path list when you need to preserve the exact changed paths you observed.
+
+Use `--json` for all decisions and reasons, including unchanged rows. `--fail-on-change` returns 1 when a scenario changes state. Invalid input and indeterminate decisions return 2. Use these exit codes in a check that always runs, so reviewers can decide whether a trigger change is intentional.
+
+## Scope
+
+Version 0.1 evaluates workflow-level `push` and `pull_request` filters. It handles branches, tags, PR activity types, paths, and ordered include/exclude rules. Pushes to tags ignore path filters. A workflow file can be absent from either snapshot. Parse failures and unsupported options are reported as `unknown`.
+
+Rules are evaluated for the event and paths you supply. Job conditions, GitHub permissions, workflow enablement, skip directives, new-branch diff selection and server-side diff timeouts are outside this model. Triggerdiff conservatively reports `unknown` when a path filter needs to inspect 300 or more changes, since GitHub can truncate and order its diff independently. Local scenario output can differ from a hosted run. See the [GitHub trigger documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) and the [required-check behavior for skipped workflows](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#handling-skipped-but-required-checks).
+
+## Development
+
+```sh
+python -m pip install -e .
+python -m unittest discover -s tests -v
+```
+
+If a real workflow behaves differently, open an issue with a small workflow and a single scenario that reproduces it. Include the hosted outcome if you have one.

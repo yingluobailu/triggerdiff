@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "triggerdiff"
+version = "0.1.0"
+description = "See which GitHub Actions triggers change before merging workflow edits"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+dependencies = ["PyYAML>=6.0.1,<7"]
+
+[project.scripts]
+triggerdiff = "triggerdiff.cli:main"
+
+[project.urls]
+Repository = "https://github.com/yingluobailu/triggerdiff"
+
+[tool.setuptools.packages.find]
+where = ["src"]

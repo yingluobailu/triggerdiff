@@ -1,0 +1,30 @@
+[[case]]
+name = "Backend change"
+event = "pull_request"
+branch = "main"
+paths = ["services/api/app.py"]
+
+[[case]]
+name = "Docs-only PR"
+event = "pull_request"
+branch = "main"
+paths = ["docs/getting-started.md"]
+
+[[case]]
+name = "Required API contract"
+event = "pull_request"
+branch = "main"
+paths = ["docs/reference/openapi.yml"]
+
+[[case]]
+name = "Nested release branch"
+event = "pull_request"
+branch = "releases/2026/december"
+activity = "synchronize"
+paths = ["services/api/app.py"]
+
+[[case]]
+name = "Release tag"
+event = "push"
+tag = "v1.2.0"
+paths = ["docs/getting-started.md"]
