@@ -1,0 +1,7 @@
+[[case]]
+name = "Release fix must run CI"
+event = "pull_request"
+branch = "releases/2026/december"
+activity = "synchronize"
+paths = ["services/api/hotfix.py"]
+expect = { "ci.yml" = "runs" }

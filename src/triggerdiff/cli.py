@@ -11,6 +11,18 @@ from triggerdiff.snapshot import Repository
 from triggerdiff.triggers import Event, evaluate, strings
 
 
+def read_expectations(case, name):
+    expectations = case.get("expect", {})
+    if not isinstance(expectations, dict):
+        raise ValueError(f"{name}: expect must map workflow filenames to states")
+    for workflow, state in expectations.items():
+        if not workflow.endswith((".yml", ".yaml")) or "/" in workflow or "\\" in workflow:
+            raise ValueError(f"{name}: expect keys must be workflow filenames such as ci.yml")
+        if state not in ("runs", "skipped", "absent"):
+            raise ValueError(f"{name}: expected state for {workflow!r} must be runs, skipped or absent")
+    return expectations
+
+
 def read_cases(path, repo):
     with path.open("rb") as file:
         config = tomllib.load(file)
@@ -20,7 +32,7 @@ def read_cases(path, repo):
     for case in config["case"]:
         if not isinstance(case, dict):
             raise ValueError("each case must be a TOML table")
-        extra = case.keys() - {"name", "event", "branch", "tag", "activity", "paths", "base", "head"}
+        extra = case.keys() - {"name", "event", "branch", "tag", "activity", "paths", "base", "head", "expect"}
         if extra:
             raise ValueError(f"unknown case keys: {', '.join(sorted(extra))}")
         name = case.get("name")
@@ -50,17 +62,20 @@ def read_cases(path, repo):
             paths = tuple(strings(case.get("paths", []), "paths"))
             if any(p.startswith(("/", "./", "../")) or "\0" in p for p in paths):
                 raise ValueError(f"{name}: paths must be relative to the repository root")
-        yield name, Event(event, ref, kind, activity, tuple(dict.fromkeys(paths)))
+        yield name, Event(event, ref, kind, activity, tuple(dict.fromkeys(paths))), read_expectations(case, name)
 
 
 def compare(before, after, cases):
     report = []
-    for name, event in cases:
-        for workflow in sorted(before.keys() | after.keys()):
+    workflows = before.keys() | after.keys()
+    for name, event, expectations in cases:
+        for workflow in sorted(workflows | expectations.keys()):
             old = evaluate(before.get(workflow), event)
             new = evaluate(after.get(workflow), event)
-            report.append({"case": name, "workflow": workflow,
-                           "before": asdict(old), "after": asdict(new)})
+            row = {"case": name, "workflow": workflow, "before": asdict(old), "after": asdict(new)}
+            if workflow in expectations:
+                row["expected"] = expectations[workflow]
+            report.append(row)
     return report
 
 
@@ -78,28 +93,37 @@ def main(argv=None):
         repo = Repository(args.repo)
         before = repo.workflows(args.before)
         after = repo.workflows(args.after)
-        if not (before or after):
+        cases = list(read_cases(repo.root / args.cases, repo))
+        if not (before or after or any(expectations for _, _, expectations in cases)):
             raise ValueError("no workflow files in either snapshot")
-        report = compare(before, after, read_cases(repo.root / args.cases, repo))
+        report = compare(before, after, cases)
     except (OSError, ValueError) as error:
         print(f"triggerdiff: {error}", file=sys.stderr)
         return 2
 
     changes = [row for row in report if row["before"]["state"] != row["after"]["state"]]
     unknown = any(row[side]["state"] == "unknown" for row in report for side in ("before", "after"))
+    checked = [row for row in report if "expected" in row]
+    failed = [row for row in checked if row["expected"] != row["after"]["state"]]
     if args.json:
         print(json.dumps({"schema_version": 1, "decisions": report}, indent=2))
     else:
         for row in report:
             old, new = row["before"], row["after"]
-            if args.all or old["state"] != new["state"] or old["state"] == "unknown":
+            expected = row.get("expected")
+            mismatch = expected is not None and expected != new["state"]
+            if args.all or old["state"] != new["state"] or old["state"] == "unknown" or mismatch:
                 print(f"{row['case']!r} / {row['workflow']!r}: {old['state']} -> {new['state']}")
                 print(f"  before  {old['reason']}")
                 print(f"  after   {new['reason']}")
+                if expected is not None:
+                    print(f"  expect  {expected} ({'failed' if mismatch else 'met'})")
         print(f"{len(changes)} changed / {len(report)} decisions")
+        if checked:
+            print(f"{len(failed)} failed / {len(checked)} expectations")
     if unknown:
         return 2
-    return int(args.fail_on_change and bool(changes))
+    return int(bool(failed) or (args.fail_on_change and bool(changes)))
 
 
 if __name__ == "__main__":

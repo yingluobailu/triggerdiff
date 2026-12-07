@@ -56,11 +56,33 @@ Run `triggerdiff` from the root to compare committed workflows at `HEAD` with lo
 
 A scenario uses either explicit `paths` or a `base`/`head` pair. For a pull request the pair is compared from the merge base to the head. For a push to an existing branch it is compared directly. A local rename is represented by its old and new names. Use an explicit path list when you need to preserve the exact changed paths you observed.
 
-Use `--json` for all decisions and reasons, including unchanged rows. `--fail-on-change` returns 1 when a scenario changes state. Invalid input and indeterminate decisions return 2. Use these exit codes in a check that always runs, so reviewers can decide whether a trigger change is intentional.
+## Require a trigger outcome
+
+Add an `expect` map to any case when a workflow should always run, always skip, or be absent in that scenario. Use a workflow filename under `.github/workflows`.
+
+```toml
+[[case]]
+name = "Release fix must run CI"
+event = "pull_request"
+branch = "releases/2026/december"
+activity = "synchronize"
+paths = ["services/api/hotfix.py"]
+expect = { "ci.yml" = "runs" }
+```
+
+This bundled demo exits 1. Both snapshots skip the workflow, so the diff shows zero changes, but the candidate violates the expectation.
+
+```sh
+triggerdiff --before dir:examples/after --after dir:examples/after --cases examples/expectations.toml
+```
+
+Expectations check the `--after` snapshot. Supported values are `runs`, `skipped` (the file exists but its trigger does not match), and `absent` (the file is missing). Use `--all` to show matching expectations. JSON reports include an `expected` field on rows with an expectation. Cases without expectations keep the original comparison behavior.
+
+An unmet expectation exits 1. `--fail-on-change` also exits 1 for any changed decision. Invalid input or indeterminate decisions exit 2, even when an expectation also fails. Run these checks from a workflow that itself always triggers for the PRs you want to guard.
 
 ## Scope
 
-Version 0.1 evaluates workflow-level `push` and `pull_request` filters. It handles branches, tags, PR activity types, paths, and ordered include/exclude rules. Pushes to tags ignore path filters. A workflow file can be absent from either snapshot. Parse failures and unsupported options are reported as `unknown`.
+Triggerdiff evaluates workflow-level `push` and `pull_request` filters. It handles branches, tags, PR activity types, paths, and ordered include/exclude rules. Pushes to tags ignore path filters. A workflow file can be absent from either snapshot. Parse failures and unsupported options are reported as `unknown`.
 
 Rules are evaluated for the event and paths you supply. Job conditions, GitHub permissions, workflow enablement, skip directives, new-branch diff selection and server-side diff timeouts are outside this model. Triggerdiff conservatively reports `unknown` when a path filter needs to inspect 300 or more changes, since GitHub can truncate and order its diff independently. Local scenario output can differ from a hosted run. See the [GitHub trigger documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) and the [required-check behavior for skipped workflows](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#handling-skipped-but-required-checks).
 
