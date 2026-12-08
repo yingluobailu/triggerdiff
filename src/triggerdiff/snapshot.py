@@ -18,13 +18,24 @@ class Repository:
     def commit(self, rev):
         return self.git("rev-parse", "--verify", "--end-of-options", rev + "^{commit}").decode().strip()
 
+    def merge_base(self, left, right):
+        try:
+            bases = self.git("merge-base", "--all", left, right).decode().splitlines()
+        except ValueError as error:
+            if str(error):
+                raise
+            raise ValueError("no merge base in local Git history") from error
+        if len(bases) != 1:
+            raise ValueError("multiple merge bases; provide the changed paths directly")
+        return bases[0]
+
     def changed(self, event, base, head):
         left, right = self.commit(base), self.commit(head)
         if event == "pull_request":
-            bases = self.git("merge-base", "--all", left, right).decode().splitlines()
-            if len(bases) != 1:
-                raise ValueError("multiple merge bases; provide the changed paths directly")
-            left = bases[0]
+            left = self.merge_base(left, right)
+        return self.changed_paths(left, right)
+
+    def changed_paths(self, left, right):
         # Report both names of a rename as changed (one deletion and one addition).
         paths = self.git("diff", "--no-renames", "--name-only", "-z", left, right, "--").split(b"\0")
         return tuple(os.fsdecode(path) for path in paths if path)

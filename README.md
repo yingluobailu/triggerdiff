@@ -56,6 +56,18 @@ Run `triggerdiff` from the root to compare committed workflows at `HEAD` with lo
 
 A scenario uses either explicit `paths` or a `base`/`head` pair. For a pull request the pair is compared from the merge base to the head. For a push to an existing branch it is compared directly. A local rename is represented by its old and new names. Use an explicit path list when you need to preserve the exact changed paths you observed.
 
+## Replay the current pull request
+
+In a workflow triggered by `pull_request`, check out the PR with `fetch-depth: 0` and install Triggerdiff. On a Bash runner, pass GitHub's event file directly.
+
+```sh
+triggerdiff --pr-event "$GITHUB_EVENT_PATH" --all
+```
+
+On a PowerShell runner, use `triggerdiff --pr-event $env:GITHUB_EVENT_PATH --all`. The event supplies the PR activity, target branch, and base and head commit hashes. Triggerdiff computes the local diff from the merge base to the PR head and compares the workflow snapshots at those same two commits. Base-only changes and working-tree edits stay out of that comparison.
+
+Use `--before` or `--after` to inspect different workflow snapshots against the same PR and file list. For example, pass `--after HEAD` to inspect the checkout's merge commit while keeping the PR's changed paths. `--pr-event` takes a JSON file with the `pull_request` object and `action` field. A missing commit or merge base returns exit 2 with a Git history diagnostic. Run the command from a separate workflow that triggers on the PRs you intend to inspect. [GitHub event file documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
+
 ## Require a trigger outcome
 
 Add an `expect` map to any case when a workflow should always run, always skip, or be absent in that scenario. Use a workflow filename under `.github/workflows`.

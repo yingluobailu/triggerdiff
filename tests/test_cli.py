@@ -118,3 +118,62 @@ class CliTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as stream:
                 self.assertEqual(main(["--repo", root, "--fail-on-change"]), 1)
             self.assertIn("skipped -> runs", stream.getvalue())
+
+    def test_pr_event_uses_merge_base_target_branch_activity_and_head(self):
+        with TemporaryDirectory() as root:
+            path = Path(root)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=path, check=True, capture_output=True,
+                                      text=True).stdout.strip()
+
+            git("init", "-b", "releases/2026/december")
+            git("config", "user.name", "Triggerdiff test")
+            git("config", "user.email", "test@example.invalid")
+            workflow = path / ".github" / "workflows" / "ci.yml"
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text("on:\n  pull_request:\n    types: [synchronize]\n"
+                                "    branches: ['releases/**']\n    paths: ['docs/**']\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "common ancestor")
+            git("checkout", "-b", "topic")
+            (path / "docs").mkdir()
+            (path / "docs" / "install.md").touch()
+            git("add", "docs")
+            git("commit", "-m", "edit documentation")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "releases/2026/december")
+            # This change exists only on the base branch. A two-dot diff would include it.
+            (path / "docs").mkdir()
+            (path / "docs" / "base-only.md").touch()
+            git("add", "docs")
+            git("commit", "-m", "advance target branch")
+            base = git("rev-parse", "HEAD")
+
+            # Prove that a dirty worktree is never used as the default PR head.
+            workflow.write_text("on: push\n", encoding="utf-8")
+            event = path / "event.json"
+            payload = {"number": 12, "action": "synchronize", "pull_request": {
+                "base": {"sha": base, "ref": "releases/2026/december"},
+                "head": {"sha": head, "ref": "topic"},
+            }}
+            event.write_text(json.dumps(payload), encoding="utf-8-sig")
+            args = ["--repo", root, "--pr-event", event.name, "--json"]
+            with redirect_stdout(io.StringIO()) as stream:
+                self.assertEqual(main(args), 0)
+            row, = json.loads(stream.getvalue())["decisions"]
+            self.assertEqual(row["case"], "PR #12")
+            self.assertEqual((row["before"]["state"], row["after"]["state"]), ("runs", "runs"))
+            self.assertIn("docs/install.md", row["after"]["reason"])
+            self.assertNotIn("base-only", row["after"]["reason"])
+            with redirect_stdout(io.StringIO()) as stream:
+                self.assertEqual(main(args + ["--after", "worktree", "--fail-on-change"]), 1)
+            row, = json.loads(stream.getvalue())["decisions"]
+            self.assertEqual(row["after"]["state"], "skipped")
+
+            for sha, message in (("HEAD", "full Git commit hashes"), ("0" * 40, "fetch-depth: 0")):
+                payload["pull_request"]["head"]["sha"] = sha
+                event.write_text(json.dumps(payload), encoding="utf-8")
+                with redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(main(args), 2)
+                self.assertIn(message, errors.getvalue())
