@@ -8,6 +8,7 @@ import re
 import sys
 import tomllib
 
+from triggerdiff.report import markdown
 from triggerdiff.snapshot import Repository
 from triggerdiff.triggers import Event, evaluate, strings
 
@@ -109,6 +110,10 @@ def compare(before, after, cases):
     return report
 
 
+def expectation_failed(row):
+    return "expected" in row and row["expected"] != row["after"]["state"]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="repository or project directory")
@@ -117,8 +122,10 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--cases", type=Path, help="TOML scenario file (default: .triggerdiff.toml)")
     source.add_argument("--pr-event", type=Path, help="GitHub pull_request event JSON, such as GITHUB_EVENT_PATH")
-    parser.add_argument("--all", action="store_true", help="include unchanged decisions in text output")
-    parser.add_argument("--json", action="store_true", help="emit all rows, including reasons")
+    parser.add_argument("--all", action="store_true", help="include unchanged decisions in text and Markdown output")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="emit all rows, including reasons")
+    output.add_argument("--markdown", action="store_true", help="emit a Markdown report for a GitHub job summary")
     parser.add_argument("--fail-on-change", action="store_true", help="exit 1 if any decision changes")
     args = parser.parse_args(argv)
     try:
@@ -141,23 +148,28 @@ def main(argv=None):
     changes = [row for row in report if row["before"]["state"] != row["after"]["state"]]
     unknown = any(row[side]["state"] == "unknown" for row in report for side in ("before", "after"))
     checked = [row for row in report if "expected" in row]
-    failed = [row for row in checked if row["expected"] != row["after"]["state"]]
+    failed = [row for row in checked if expectation_failed(row)]
     if args.json:
         print(json.dumps({"schema_version": 1, "decisions": report}, indent=2))
     else:
-        for row in report:
-            old, new = row["before"], row["after"]
-            expected = row.get("expected")
-            mismatch = expected is not None and expected != new["state"]
-            if args.all or old["state"] != new["state"] or old["state"] == "unknown" or mismatch:
+        visible = [row for row in report if args.all or row["before"]["state"] != row["after"]["state"]
+                   or row["after"]["state"] == "unknown" or expectation_failed(row)]
+        summary = [f"{len(changes)} changed / {len(report)} decisions"]
+        if checked:
+            summary.append(f"{len(failed)} failed / {len(checked)} expectations")
+        if args.markdown:
+            print(markdown(visible, summary))
+        else:
+            for row in visible:
+                old, new = row["before"], row["after"]
+                expected = row.get("expected")
                 print(f"{row['case']!r} / {row['workflow']!r}: {old['state']} -> {new['state']}")
                 print(f"  before  {old['reason']}")
                 print(f"  after   {new['reason']}")
                 if expected is not None:
-                    print(f"  expect  {expected} ({'failed' if mismatch else 'met'})")
-        print(f"{len(changes)} changed / {len(report)} decisions")
-        if checked:
-            print(f"{len(failed)} failed / {len(checked)} expectations")
+                    result = "failed" if expectation_failed(row) else "met"
+                    print(f"  expect  {expected} ({result})")
+            print("\n".join(summary))
     if unknown:
         return 2
     return int(bool(failed) or (args.fail_on_change and bool(changes)))

@@ -68,6 +68,20 @@ On a PowerShell runner, use `triggerdiff --pr-event $env:GITHUB_EVENT_PATH --all
 
 Use `--before` or `--after` to inspect different workflow snapshots against the same PR and file list. For example, pass `--after HEAD` to inspect the checkout's merge commit while keeping the PR's changed paths. `--pr-event` takes a JSON file with the `pull_request` object and `action` field. A missing commit or merge base returns exit 2 with a Git history diagnostic. Run the command from a separate workflow that triggers on the PRs you intend to inspect. [GitHub event file documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
 
+## Show decisions on the Actions run page
+
+Add this step after checkout and installation. It appends a Markdown table to the run's job summary and preserves the command's exit code.
+
+```yaml
+- name: Summarize trigger changes
+  shell: bash
+  env:
+    PYTHONUTF8: '1'
+  run: triggerdiff --pr-event "$GITHUB_EVENT_PATH" --markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
+The report includes changed and indeterminate decisions, and any expectations that failed. Use `--all` to include unchanged decisions as well. For a local report, redirect `--markdown` to a file. For automation that consumes row data, use `--json`. [GitHub job summary documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary)
+
 ## Require a trigger outcome
 
 Add an `expect` map to any case when a workflow should always run, always skip, or be absent in that scenario. Use a workflow filename under `.github/workflows`.

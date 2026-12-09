@@ -49,6 +49,38 @@ class CliTests(unittest.TestCase):
         self.assertEqual((row["before"]["state"], row["after"]["state"], row["expected"]),
                          ("skipped", "runs", "runs"))
 
+    def test_markdown_shows_changes_and_failed_expectations_with_original_exit_code(self):
+        code, report = self.run_report("--markdown", "--fail-on-change")
+        self.assertEqual(code, 1)
+        self.assertIn("| Scenario | Workflow | Before | After | Expectation |", report)
+        self.assertIn("Docs-only PR", report)
+        self.assertNotIn("Release tag", report)
+        code, report = self.run_report("--markdown", "--all")
+        self.assertEqual(code, 0)
+        self.assertIn("Release tag", report)
+        bad = "dir:examples/after"
+        code, report = self.run_report("--markdown", "--cases", "examples/expectations.toml",
+                                       "--before", bad, "--after", bad)
+        self.assertEqual(code, 1)
+        self.assertIn("`runs` (failed)", report)
+        self.assertIn("0 changed / 1 decisions", report)
+
+    def test_markdown_renders_scenario_input_as_literal_table_text(self):
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            (path / "ci.yml").write_text("on: push\n", encoding="utf-8")
+            (path / "cases.toml").write_text(
+                '[[case]]\nname = "left | right\\n<tag> [link](https://example.com)"\n'
+                'event = "push"\nbranch = "main"\npaths = []\n', encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--repo", root, "--before", "dir:.", "--after", "dir:.",
+                                       "--cases", "cases.toml", "--markdown", "--all"]), 0)
+            rows = output.getvalue().splitlines()
+            row, = [line for line in rows if line.startswith("| left")]
+            self.assertIn("left &#124; right &#60;tag&#62;", row)
+            self.assertNotIn("[link](", row)
+            self.assertEqual(row.count("|"), 6)
+
     def test_expectation_distinguishes_missing_invalid_and_skipped_workflows(self):
         with TemporaryDirectory() as root:
             path = Path(root)
