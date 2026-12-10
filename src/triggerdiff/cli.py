@@ -4,10 +4,10 @@ import argparse
 from dataclasses import asdict
 import json
 from pathlib import Path
-import re
 import sys
 import tomllib
 
+from triggerdiff.payloads import read_pr_event, read_push_event
 from triggerdiff.report import markdown
 from triggerdiff.snapshot import Repository
 from triggerdiff.triggers import Event, evaluate, strings
@@ -67,35 +67,6 @@ def read_cases(path, repo):
         yield name, Event(event, ref, kind, activity, tuple(dict.fromkeys(paths))), read_expectations(case, name)
 
 
-def read_pr_event(path, repo):
-    payload = json.loads(path.read_text(encoding="utf-8-sig"))
-    try:
-        pull = payload["pull_request"]
-        action = payload["action"]
-        base = pull["base"]["sha"]
-        branch = pull["base"]["ref"]
-        head = pull["head"]["sha"]
-    except (KeyError, TypeError) as error:
-        raise ValueError("PR event must contain action, pull_request.base (sha and ref) and pull_request.head.sha") from error
-    if not isinstance(action, str) or not action.strip():
-        raise ValueError("PR event action must be a nonempty string")
-    if not isinstance(branch, str) or not branch.strip() or branch.startswith("refs/"):
-        raise ValueError("PR event base.ref must be a short branch name")
-    if any(not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", sha)
-           for sha in (base, head)):
-        raise ValueError("PR event base and head must contain full Git commit hashes")
-    try:
-        base, head = repo.commit(base), repo.commit(head)
-        ancestor = repo.merge_base(base, head)
-    except ValueError as error:
-        raise ValueError(f"cannot resolve PR history ({error}); fetch the base, head and their ancestors "
-                         "(actions/checkout fetch-depth: 0)") from error
-    paths = repo.changed_paths(ancestor, head)
-    number = payload.get("number")
-    name = f"PR #{number}" if type(number) is int and number > 0 else "Pull request"
-    return ancestor, head, (name, Event("pull_request", branch, activity=action, paths=paths), {})
-
-
 def compare(before, after, cases):
     report = []
     workflows = before.keys() | after.keys()
@@ -117,11 +88,12 @@ def expectation_failed(row):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="repository or project directory")
-    parser.add_argument("--before", help="Git revision, worktree, or dir:PATH (default: HEAD or PR merge base)")
-    parser.add_argument("--after", help="Git revision, worktree, or dir:PATH (default: worktree or PR head)")
+    parser.add_argument("--before", help="Git revision, worktree, or dir:PATH (default: HEAD or event baseline)")
+    parser.add_argument("--after", help="Git revision, worktree, or dir:PATH (default: worktree or event head)")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--cases", type=Path, help="TOML scenario file (default: .triggerdiff.toml)")
     source.add_argument("--pr-event", type=Path, help="GitHub pull_request event JSON, such as GITHUB_EVENT_PATH")
+    source.add_argument("--push-event", type=Path, help="GitHub push event JSON for an existing branch")
     parser.add_argument("--all", action="store_true", help="include unchanged decisions in text and Markdown output")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="emit all rows, including reasons")
@@ -132,6 +104,9 @@ def main(argv=None):
         repo = Repository(args.repo)
         if args.pr_event is not None:
             default_before, default_after, case = read_pr_event(repo.root / args.pr_event, repo)
+            cases = [case]
+        elif args.push_event is not None:
+            default_before, default_after, case = read_push_event(repo.root / args.push_event, repo)
             cases = [case]
         else:
             default_before, default_after = "HEAD", "worktree"

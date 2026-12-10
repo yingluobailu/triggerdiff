@@ -68,6 +68,16 @@ On a PowerShell runner, use `triggerdiff --pr-event $env:GITHUB_EVENT_PATH --all
 
 Use `--before` or `--after` to inspect different workflow snapshots against the same PR and file list. For example, pass `--after HEAD` to inspect the checkout's merge commit while keeping the PR's changed paths. `--pr-event` takes a JSON file with the `pull_request` object and `action` field. A missing commit or merge base returns exit 2 with a Git history diagnostic. Run the command from a separate workflow that triggers on the PRs you intend to inspect. [GitHub event file documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
 
+## Replay a push to an existing branch
+
+In a workflow triggered by a push to an existing branch, check out enough history to read both commits. With Bash, run:
+
+```sh
+triggerdiff --push-event "$GITHUB_EVENT_PATH" --all
+```
+
+The event's `ref` supplies the branch name and its `before` and `after` hashes select both workflow snapshots. The path list compares the two commits directly, including files removed by a force-push when both commits are available locally. A regular GitHub Actions checkout with `fetch-depth: 0` usually has the previous commit. After a force-push you may also need to fetch the old hash. Use an explicit TOML scenario for tag pushes or branch creation and deletion. Replay uses the local Git diff and can return an indeterminate result for events outside its scope. [GitHub push payload](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push) · [GitHub diff rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#git-diff-comparisons)
+
 ## Show decisions on the Actions run page
 
 Add this step after checkout and installation. It appends a Markdown table to the run's job summary and preserves the command's exit code.

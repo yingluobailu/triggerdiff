@@ -165,7 +165,9 @@ class CliTests(unittest.TestCase):
             workflow = path / ".github" / "workflows" / "ci.yml"
             workflow.parent.mkdir(parents=True)
             workflow.write_text("on:\n  pull_request:\n    types: [synchronize]\n"
-                                "    branches: ['releases/**']\n    paths: ['docs/**']\n", encoding="utf-8")
+                                "    branches: ['releases/**']\n    paths: ['docs/**']\n"
+                                "  push:\n    branches: ['releases/**']\n"
+                                "    paths: ['docs/base-only.md']\n", encoding="utf-8")
             git("add", ".")
             git("commit", "-m", "common ancestor")
             git("checkout", "-b", "topic")
@@ -209,3 +211,30 @@ class CliTests(unittest.TestCase):
                 with redirect_stderr(io.StringIO()) as errors:
                     self.assertEqual(main(args), 2)
                 self.assertIn(message, errors.getvalue())
+
+            # A push carries both endpoints and must include the deletion of the base-only file.
+            push = {"ref": "refs/heads/releases/2026/december", "before": base, "after": head, "forced": True}
+            event.write_text(json.dumps(push), encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as stream:
+                self.assertEqual(main(["--repo", root, "--push-event", event.name, "--json"]), 0)
+            row, = json.loads(stream.getvalue())["decisions"]
+            self.assertEqual(row["case"], "Push to releases/2026/december")
+            self.assertEqual((row["before"]["state"], row["after"]["state"]), ("runs", "runs"))
+            self.assertIn("docs/base-only.md", row["after"]["reason"])
+
+    def test_push_payload_rejects_unsupported_or_incomplete_events(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "event.json"
+            push = {"ref": "refs/heads/main", "before": "a" * 40, "after": "b" * 40}
+            for overrides, message in (
+                ({"ref": "refs/tags/v1"}, "existing branch ref"),
+                ({"before": "0" * 40}, "new and deleted branch pushes"),
+                ({"deleted": True}, "new and deleted branch pushes"),
+                ({"after": "HEAD"}, "full Git commit hashes"),
+                ({"size": 1001}, "large push payload"),
+            ):
+                with self.subTest(overrides=overrides):
+                    path.write_text(json.dumps({**push, **overrides}), encoding="utf-8")
+                    with redirect_stderr(io.StringIO()) as errors:
+                        self.assertEqual(main(["--repo", root, "--push-event", path.name]), 2)
+                    self.assertIn(message, errors.getvalue())
