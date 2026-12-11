@@ -1,0 +1,63 @@
+name: Triggerdiff replay
+on:
+  workflow_call:
+    inputs:
+      fail-on-change:
+        description: Fail the job if a workflow's trigger decision changes.
+        type: boolean
+        default: false
+      show-unchanged:
+        description: Include unchanged decisions in the job summary.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !github.event.created && !github.event.deleted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out workflows to inspect
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: caller
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the Triggerdiff source for this workflow
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: triggerdiff-source
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+
+      - name: Install Triggerdiff
+        run: python -m pip install ./triggerdiff-source
+
+      - name: Replay event and publish summary
+        shell: bash
+        env:
+          FAIL_ON_CHANGE: ${{ inputs.fail-on-change }}
+          SHOW_UNCHANGED: ${{ inputs.show-unchanged }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) event_option=--pr-event ;;
+            push) event_option=--push-event ;;
+          esac
+
+          options=("$event_option" "$GITHUB_EVENT_PATH" --markdown)
+          if [[ "$FAIL_ON_CHANGE" == 'true' ]]; then
+            options+=(--fail-on-change)
+          fi
+          if [[ "$SHOW_UNCHANGED" == 'true' ]]; then
+            options+=(--all)
+          fi
+          python -I -X utf8 -m triggerdiff --repo "$GITHUB_WORKSPACE/caller" "${options[@]}" >> "$GITHUB_STEP_SUMMARY"

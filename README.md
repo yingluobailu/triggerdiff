@@ -56,6 +56,24 @@ Run `triggerdiff` from the root to compare committed workflows at `HEAD` with lo
 
 A scenario uses either explicit `paths` or a `base`/`head` pair. For a pull request the pair is compared from the merge base to the head. For a push to an existing branch it is compared directly. A local rename is represented by its old and new names. Use an explicit path list when you need to preserve the exact changed paths you observed.
 
+## Add the reusable workflow
+
+Save this in `.github/workflows/trigger-replay.yml` in the repository you want to inspect. GitHub's supported events are regular pull requests and pushes to existing branches.
+
+```yaml
+name: Replay workflow triggers
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  replay:
+    uses: yingluobailu/triggerdiff/.github/workflows/replay.yml@v0.6.0
+```
+
+Open the Actions run summary to see which workflow decisions changed and why. Set `with: { show-unchanged: true }` on the job to see all decisions. Set `with: { fail-on-change: true }` to fail the job when a decision changes. Invalid input or indeterminate results fail the job even with default inputs.
+
+The job reads workflow files and Git history in the caller repository. It installs Triggerdiff from the commit that contains the reusable workflow. This integration uses `job.workflow_repository` and `job.workflow_sha` on GitHub.com. [Reusing workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [Workflow identity context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#example-usage-of-job-context-workflow-identity)
+
 ## Replay the current pull request
 
 In a workflow triggered by `pull_request`, check out the PR with `fetch-depth: 0` and install Triggerdiff. On a Bash runner, pass GitHub's event file directly.

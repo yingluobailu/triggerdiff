@@ -3,6 +3,10 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  reusable-replay:
+    uses: ./.github/workflows/replay.yml
+    with:
+      show-unchanged: true
   test:
     runs-on: ${{ matrix.os }}
     strategy:
