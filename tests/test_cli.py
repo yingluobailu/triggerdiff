@@ -205,6 +205,15 @@ class CliTests(unittest.TestCase):
             row, = json.loads(stream.getvalue())["decisions"]
             self.assertEqual(row["after"]["state"], "skipped")
 
+            # Both snapshots can already skip the required workflow.
+            with redirect_stdout(io.StringIO()) as stream:
+                self.assertEqual(main(args + ["--before", "worktree", "--after", "worktree",
+                                              "--expect", "ci.yml=runs", "--expect", "legacy.yml=absent"]), 1)
+            ci, legacy = json.loads(stream.getvalue())["decisions"]
+            self.assertEqual((ci["before"]["state"], ci["after"]["state"], ci["expected"]),
+                             ("skipped", "skipped", "runs"))
+            self.assertEqual((legacy["after"]["state"], legacy["expected"]), ("absent", "absent"))
+
             for sha, message in (("HEAD", "full Git commit hashes"), ("0" * 40, "fetch-depth: 0")):
                 payload["pull_request"]["head"]["sha"] = sha
                 event.write_text(json.dumps(payload), encoding="utf-8")
@@ -216,11 +225,24 @@ class CliTests(unittest.TestCase):
             push = {"ref": "refs/heads/releases/2026/december", "before": base, "after": head, "forced": True}
             event.write_text(json.dumps(push), encoding="utf-8")
             with redirect_stdout(io.StringIO()) as stream:
-                self.assertEqual(main(["--repo", root, "--push-event", event.name, "--json"]), 0)
+                self.assertEqual(main(["--repo", root, "--push-event", event.name, "--json",
+                                       "--expect", "ci.yml=runs"]), 0)
             row, = json.loads(stream.getvalue())["decisions"]
             self.assertEqual(row["case"], "Push to releases/2026/december")
             self.assertEqual((row["before"]["state"], row["after"]["state"]), ("runs", "runs"))
             self.assertIn("docs/base-only.md", row["after"]["reason"])
+            self.assertEqual(row["expected"], "runs")
+
+    def test_event_expectation_rejects_invalid_states_and_duplicate_workflows(self):
+        for flags, message in (
+            (["--expect", "ci.yml"], "expected WORKFLOW=STATE"),
+            (["--expect", "dir/ci.yml=runs"], "must be workflow filenames"),
+            (["--expect", "ci.yml=unknown"], "must be runs, skipped or absent"),
+            (["--expect", "ci.yml=runs", "--expect", "ci.yml=skipped"], "duplicate expectation"),
+        ):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(main(["--push-event", "event.json", *flags]), 2)
+                self.assertIn(message, errors.getvalue())
 
     def test_push_payload_rejects_unsupported_or_incomplete_events(self):
         with TemporaryDirectory() as root:

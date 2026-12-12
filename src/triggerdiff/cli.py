@@ -13,8 +13,7 @@ from triggerdiff.snapshot import Repository
 from triggerdiff.triggers import Event, evaluate, strings
 
 
-def read_expectations(case, name):
-    expectations = case.get("expect", {})
+def validate_expectations(expectations, name):
     if not isinstance(expectations, dict):
         raise ValueError(f"{name}: expect must map workflow filenames to states")
     for workflow, state in expectations.items():
@@ -23,6 +22,19 @@ def read_expectations(case, name):
         if state not in ("runs", "skipped", "absent"):
             raise ValueError(f"{name}: expected state for {workflow!r} must be runs, skipped or absent")
     return expectations
+
+
+def event_expectations(items):
+    expectations = {}
+    for item in items:
+        workflow, separator, state = item.rpartition("=")
+        if not separator:
+            raise ValueError(f"expected WORKFLOW=STATE, got {item!r}")
+        workflow = workflow.strip()
+        if workflow in expectations:
+            raise ValueError(f"duplicate expectation for {workflow!r}")
+        expectations[workflow] = state.strip()
+    return validate_expectations(expectations, "event")
 
 
 def read_cases(path, repo):
@@ -64,7 +76,8 @@ def read_cases(path, repo):
             paths = tuple(strings(case.get("paths", []), "paths"))
             if any(p.startswith(("/", "./", "../")) or "\0" in p for p in paths):
                 raise ValueError(f"{name}: paths must be relative to the repository root")
-        yield name, Event(event, ref, kind, activity, tuple(dict.fromkeys(paths))), read_expectations(case, name)
+        expectations = validate_expectations(case.get("expect", {}), name)
+        yield name, Event(event, ref, kind, activity, tuple(dict.fromkeys(paths))), expectations
 
 
 def compare(before, after, cases):
@@ -94,20 +107,24 @@ def main(argv=None):
     source.add_argument("--cases", type=Path, help="TOML scenario file (default: .triggerdiff.toml)")
     source.add_argument("--pr-event", type=Path, help="GitHub pull_request event JSON, such as GITHUB_EVENT_PATH")
     source.add_argument("--push-event", type=Path, help="GitHub push event JSON for an existing branch")
+    parser.add_argument("--expect", action="append", default=[], metavar="WORKFLOW=STATE",
+                        help="require a workflow outcome for the current event (repeatable)")
     parser.add_argument("--all", action="store_true", help="include unchanged decisions in text and Markdown output")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="emit all rows, including reasons")
     output.add_argument("--markdown", action="store_true", help="emit a Markdown report for a GitHub job summary")
     parser.add_argument("--fail-on-change", action="store_true", help="exit 1 if any decision changes")
     args = parser.parse_args(argv)
+    event_path = args.pr_event or args.push_event
+    if args.expect and event_path is None:
+        parser.error("--expect requires --pr-event or --push-event")
     try:
         repo = Repository(args.repo)
-        if args.pr_event is not None:
-            default_before, default_after, case = read_pr_event(repo.root / args.pr_event, repo)
-            cases = [case]
-        elif args.push_event is not None:
-            default_before, default_after, case = read_push_event(repo.root / args.push_event, repo)
-            cases = [case]
+        if event_path is not None:
+            expectations = event_expectations(args.expect)
+            reader = read_pr_event if args.pr_event else read_push_event
+            default_before, default_after, (name, event, _) = reader(repo.root / event_path, repo)
+            cases = [(name, event, expectations)]
         else:
             default_before, default_after = "HEAD", "worktree"
             cases = list(read_cases(repo.root / (args.cases or ".triggerdiff.toml"), repo))

@@ -7,6 +7,9 @@ jobs:
     uses: ./.github/workflows/replay.yml
     with:
       show-unchanged: true
+      expect: |
+        tests.yml=runs
+        replay.yml=skipped
   test:
     runs-on: ${{ matrix.os }}
     strategy:

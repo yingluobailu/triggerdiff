@@ -58,7 +58,7 @@ A scenario uses either explicit `paths` or a `base`/`head` pair. For a pull requ
 
 ## Add the reusable workflow
 
-Save this in `.github/workflows/trigger-replay.yml` in the repository you want to inspect. GitHub's supported events are regular pull requests and pushes to existing branches.
+Save this in `.github/workflows/trigger-replay.yml` in the repository you want to inspect. The replay job handles regular pull requests and pushes to existing branches.
 
 ```yaml
 name: Replay workflow triggers
@@ -67,10 +67,21 @@ permissions:
   contents: read
 jobs:
   replay:
-    uses: yingluobailu/triggerdiff/.github/workflows/replay.yml@v0.6.0
+    uses: yingluobailu/triggerdiff/.github/workflows/replay.yml@v0.7.0
 ```
 
 Open the Actions run summary to see which workflow decisions changed and why. Set `with: { show-unchanged: true }` on the job to see all decisions. Set `with: { fail-on-change: true }` to fail the job when a decision changes. Invalid input or indeterminate results fail the job even with default inputs.
+
+To enforce a specific outcome, add `expect` under the job's `with` key. Use one `filename=state` per line.
+
+```yaml
+with:
+  expect: |
+    ci.yml=runs
+    retired.yml=absent
+```
+
+Apply these assertions only to caller events where the outcomes are required. The job checks the candidate snapshot for this event and fails if any expectation is unmet. For example, `ci.yml=runs` fails even when both snapshots already skip it.
 
 The job reads workflow files and Git history in the caller repository. It installs Triggerdiff from the commit that contains the reusable workflow. This integration uses `job.workflow_repository` and `job.workflow_sha` on GitHub.com. [Reusing workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) · [Workflow identity context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#example-usage-of-job-context-workflow-identity)
 
@@ -133,6 +144,12 @@ triggerdiff --before dir:examples/after --after dir:examples/after --cases examp
 Expectations check the `--after` snapshot. Supported values are `runs`, `skipped` (the file exists but its trigger does not match), and `absent` (the file is missing). Use `--all` to show matching expectations. JSON reports include an `expected` field on rows with an expectation. Cases without expectations keep the original comparison behavior.
 
 An unmet expectation exits 1. `--fail-on-change` also exits 1 for any changed decision. Invalid input or indeterminate decisions exit 2, even when an expectation also fails. Run these checks from a workflow that itself always triggers for the PRs you want to guard.
+
+When replaying a GitHub event file, use repeatable `--expect WORKFLOW=STATE` arguments instead of the TOML `expect` map.
+
+```sh
+triggerdiff --pr-event "$GITHUB_EVENT_PATH" --expect ci.yml=runs --expect retired.yml=absent
+```
 
 ## Scope
 

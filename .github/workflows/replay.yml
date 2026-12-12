@@ -10,6 +10,10 @@ on:
         description: Include unchanged decisions in the job summary.
         type: boolean
         default: false
+      expect:
+        description: Expected outcomes for this event, one WORKFLOW=STATE per line.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -47,6 +51,7 @@ jobs:
         env:
           FAIL_ON_CHANGE: ${{ inputs.fail-on-change }}
           SHOW_UNCHANGED: ${{ inputs.show-unchanged }}
+          EXPECTED_OUTCOMES: ${{ inputs.expect }}
         run: |
           case "$GITHUB_EVENT_NAME" in
             pull_request) event_option=--pr-event ;;
@@ -60,4 +65,9 @@ jobs:
           if [[ "$SHOW_UNCHANGED" == 'true' ]]; then
             options+=(--all)
           fi
+          while IFS= read -r expectation; do
+            if [[ "$expectation" =~ [^[:space:]] ]]; then
+              options+=(--expect "$expectation")
+            fi
+          done <<< "$EXPECTED_OUTCOMES"
           python -I -X utf8 -m triggerdiff --repo "$GITHUB_WORKSPACE/caller" "${options[@]}" >> "$GITHUB_STEP_SUMMARY"
